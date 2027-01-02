@@ -151,6 +151,13 @@ const char *ui_language_tooltip =
     "volume** slider below before saving. Click **Save preferences** to "
     "apply the new interface language immediately across the entire plugin.";
 
+const char *radio_device_tooltip =
+    "Audio output device used for ground crew voice radio communications.";
+
+const char *sound_device_tooltip =
+    "Audio output device used for tug engine and ambient pushback sound "
+    "effects.";
+
 const char *crew_language_tooltip =
     "My language only at domestic airports:\n"
     "Ground crew speaks my language only if the country the airport is "
@@ -915,7 +922,18 @@ void SettingsWindow::Tooltip(const char *tip) {
 void SettingsWindow::LabelWithTooltip(const char *label, const char *tip) {
   if (tip && tip[0] != '\0') {
     ImGui::TextLink(label);
-    Tooltip(tip);
+    const char *visibleEnd = ImGui::FindRenderedTextEnd(label);
+    if (visibleEnd > label && strncmp(tip, "### ", 4) != 0) {
+      std::string titled;
+      titled.reserve(static_cast<size_t>(visibleEnd - label) + strlen(tip) + 6);
+      titled.append("### ");
+      titled.append(label, static_cast<size_t>(visibleEnd - label));
+      titled.push_back('\n');
+      titled.append(tip);
+      Tooltip(titled.c_str());
+    } else {
+      Tooltip(tip);
+    }
   } else {
     ImGui::TextUnformatted(label);
   }
@@ -939,7 +957,20 @@ bool_t SettingsWindow::ToggleWithTooltip(const char *label_id, bool_t *val,
   if (changed) {
     *val = b ? B_TRUE : B_FALSE;
   }
-  Tooltip(tip);
+  if (tip && tip[0] != '\0') {
+    const char *visibleEnd = ImGui::FindRenderedTextEnd(label_id);
+    if (visibleEnd > label_id && strncmp(tip, "### ", 4) != 0) {
+      std::string titled;
+      titled.reserve(static_cast<size_t>(visibleEnd - label_id) + strlen(tip) + 6);
+      titled.append("### ");
+      titled.append(label_id, static_cast<size_t>(visibleEnd - label_id));
+      titled.push_back('\n');
+      titled.append(tip);
+      Tooltip(titled.c_str());
+    } else {
+      Tooltip(tip);
+    }
+  }
   return changed ? B_TRUE : B_FALSE;
 }
 
@@ -1336,10 +1367,10 @@ void SettingsWindow::buildPreferencesContent() {
           ImGui::TableNextRow();
           ImGui::TableNextColumn();
           ImGui::AlignTextToFramePadding();
-          ImGui::TextUnformatted(_("Radio output device"));
+          LabelWithTooltip(_("Radio output device"), _(radio_device_tooltip));
           ImGui::TableNextColumn();
           ImGui::SetNextItemWidth(-FLT_MIN);
-          if (comboList(&radio_device_list)) {
+          if (comboList(&radio_device_list, _(radio_device_tooltip))) {
             if (radio_device_list.selected == 0) {
               conf_set_str(bp_conf, "radio_device", NULL);
             } else {
@@ -1352,10 +1383,10 @@ void SettingsWindow::buildPreferencesContent() {
           ImGui::TableNextRow();
           ImGui::TableNextColumn();
           ImGui::AlignTextToFramePadding();
-          ImGui::TextUnformatted(_("Sound output device"));
+          LabelWithTooltip(_("Sound output device"), _(sound_device_tooltip));
           ImGui::TableNextColumn();
           ImGui::SetNextItemWidth(-FLT_MIN);
-          if (comboList(&sound_device_list)) {
+          if (comboList(&sound_device_list, _(sound_device_tooltip))) {
             if (sound_device_list.selected == 0) {
               conf_set_str(bp_conf, "sound_device", NULL);
             } else {
