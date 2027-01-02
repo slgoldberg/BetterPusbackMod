@@ -21,10 +21,9 @@ static bool inited = true;
 static int requested_interface_mode, interface_mode;
 static int bp_conf;
 static void *reload_floop_ID = &bp_conf;
-static unsigned writes, saves, schedules, invalidations, disables, enables;
+static unsigned writes, saves, applies, schedules, invalidations, disables, enables;
 static unsigned hides, repositions;
 static bool get_pref_widget_status() { return pref_active; }
-static void set_pref_widget_status(bool active) { pref_active = active; }
 static bool apply_interface_mode(int) { return true; }
 static bool bp_interface_mode_uses_legacy_magic_squares(int) { return true; }
 static void main_intf_reposition() { repositions++; }
@@ -35,6 +34,7 @@ static void conf_set_d(int, const char *, double value)
 { saved_factor = value; writes++; }
 static bool bp_conf_save() { saves++; return true; }
 static void bp_ui_prefs_save_if_dirty() {}
+static void bp_apply_preferences() { applies++; }
 static void bp_nosewheel_status_invalidate(int) { invalidations++; }
 static void bp_priv_disable() { disables++; }
 static bool bp_priv_enable() { enables++; return true; }
@@ -59,7 +59,7 @@ static void reset()
 {
     bp_started = planner_open = pref_active = reload_rqst = false;
     interface_mode_change_rqst = legacy_magic_squares_reposition_rqst = false;
-    writes = saves = schedules = invalidations = disables = enables = 0;
+    writes = saves = applies = schedules = invalidations = disables = enables = 0;
     hides = repositions = 0;
     window.save_disabled = false;
     window.pushback_speed_selection = 0;
@@ -76,14 +76,11 @@ int main()
         pref_active = true; /* Saving the current window is allowed when idle. */
         window.SaveConfig();
         if (mask) {
-            assert(!writes && !saves && !schedules && !hides);
+            assert(!writes && !saves && !applies && !schedules && !hides);
             assert(pref_active && !reload_rqst);
         } else {
-            assert(writes == 3 && saves == 1 && schedules == 1 && hides == 1);
-            assert(!pref_active && reload_rqst);
-            bp_do_reload(0, 0, 0, NULL);
-            assert(invalidations == 1 && disables == 1 && enables == 1);
-            assert(!reload_rqst);
+            assert(writes == 3 && saves == 1 && applies == 1);
+            assert(!schedules && !hides && pref_active && !reload_rqst);
         }
     }
     reset();

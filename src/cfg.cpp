@@ -389,6 +389,9 @@ public:
 private:
   ImGui::WindowChromeConfig mChromeConfig;
   bool mChromeThemeApplied = false;
+  bool mPushedChineseFont = false;
+  double mSavedConfirmUntil = 0.0;
+  std::string mLastWindowTitle;
   const char *lang;
   bool_t is_chinese;
   lang_pref_t lang_pref;
@@ -984,12 +987,25 @@ void SettingsWindow::buildInterface() {
     DeferSafeAction([this]() { moveForVR(); });
   }
 
-  if (is_chinese) {
+  {
+    const char *activeLang = NULL;
+    (void)conf_get_str(bp_conf, "lang", &activeLang);
+    if (activeLang == NULL || activeLang[0] == '\0')
+      activeLang = bp_get_lang();
+    is_chinese = (activeLang != NULL && strncmp(activeLang, "zh", 2) == 0);
+  }
+  mPushedChineseFont = (is_chinese != B_FALSE);
+  if (mPushedChineseFont) {
     ImGui::PushFont(XPImgWindow::fontChinese, 0.0f);
   }
 
   ImGui::WindowChromeState &chrome = prefs_chrome_state();
-  mChromeConfig.title = _("BetterPushback Preferences");
+  const char *curTitle = _("BetterPushback Preferences");
+  mChromeConfig.title = curTitle;
+  if (mLastWindowTitle != curTitle) {
+    mLastWindowTitle = curTitle;
+    SetWindowTitle(curTitle);
+  }
   const ImGui::WindowChromeHost host =
       ImgWindowChrome::MakeHost(*this, IsResizableDecoration(), true,
                                 WindowAnchor::TopLeft(), 0.0f);
@@ -1012,7 +1028,7 @@ void SettingsWindow::buildInterface() {
   }
   ImGui::EndZoomedViewport(chrome.viewport);
 
-  if (is_chinese) {
+  if (mPushedChineseFont) {
     ImGui::PopFont();
   }
 
@@ -1246,7 +1262,7 @@ void SettingsWindow::buildPreferencesContent() {
           ImGui::TableNextColumn();
           ImGui::AlignTextToFramePadding();
           ImGui::TextUnformatted(_("User interface"));
-          if (is_chinese) {
+          if (mPushedChineseFont) {
             ImGui::PopFont();
           }
           ImGui::TableNextColumn();
@@ -1255,7 +1271,7 @@ void SettingsWindow::buildPreferencesContent() {
             conf_set_str(bp_conf, "lang",
                          language_list.combo_list[language_list.selected].value);
           }
-          if (is_chinese) {
+          if (mPushedChineseFont) {
             ImGui::PushFont(XPImgWindow::fontChinese, 0.0f);
           }
 
@@ -1746,20 +1762,26 @@ void SettingsWindow::buildPreferencesContent() {
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha,
                             ImGui::GetStyle().Alpha * BUTTON_DISABLED);
       }
+      const bool showSavedConfirm = (ImGui::GetTime() < mSavedConfirmUntil);
+      const std::string saveLabel = showSavedConfirm
+          ? (std::string(ICON_FA_CHECK " ") + _("Saved"))
+          : saveText;
       ImGui::PushStyleColor(ImGuiCol_Button, kSaveBtn);
       ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kSaveHov);
       ImGui::PushStyleColor(ImGuiCol_ButtonActive, kSaveAct);
       ImGui::PushStyleColor(ImGuiCol_Text, kWhiteTxt);
       bool save_button = ImGui::Markdown::Button(
-          saveText + "###save_prefs", ImVec2(-FLT_MIN, 0),
+          saveLabel + "###save_prefs", ImVec2(-FLT_MIN, 0),
           _(save_prefs_tooltip));
       ImGui::PopStyleColor(4);
       if (save_blocked) {
         ImGui::PopStyleVar();
         ImGui::EndDisabled();
       }
-      if (save_button)
+      if (save_button) {
         SaveConfig();
+        mSavedConfirmUntil = ImGui::GetTime() + 2.2;
+      }
 
       // Add +6 boxels of breathing room between Save preferences and User Guide
       ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(6.0f * zoom));
@@ -1989,14 +2011,12 @@ void SettingsWindow::SaveConfig(void) {
   if (!preferences_save_allowed(save_disabled))
     return;
   bp_ui_prefs_save_if_dirty();
-  SetVisible(B_FALSE);
   (void)conf_set_b(bp_conf, "legacy_route_recall", legacy_routes);
   (void)conf_set_b(bp_conf, "fast_ground_handling", fast_ground_handling);
   conf_set_d(bp_conf, "pushback_time_factor",
              bp_pushback_speed_choice(pushback_speed_selection));
   (void)bp_conf_save();
-  set_pref_widget_status(B_FALSE);
-  bp_sched_reload();
+  bp_apply_preferences();
 }
 
 SettingsWindow *setup_window = nullptr;

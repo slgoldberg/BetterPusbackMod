@@ -96,6 +96,8 @@ bool_t bp_coupling_active(void);
 
 void bp_sched_reload(void);
 
+void bp_apply_preferences(void);
+
 bp_interface_mode_t bp_get_interface_mode(void);
 
 bool_t bp_set_interface_mode(bp_interface_mode_t mode);

@@ -1432,6 +1432,46 @@ XPluginReceiveMessage(XPLMPluginID from, int msg, void *param)
     }
 }
 
+static char s_applied_lang[32] = "";
+
+static void
+populate_root_menu_items(void)
+{
+    start_pb_plan_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
+                                                            _("Pre-plan pushback"), start_cam);
+    stop_pb_plan_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
+                                                           _("Close pushback planner"), stop_cam);
+    conn_first_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
+                                                         _("Connect tug first"), conn_first);
+    start_pb_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
+                                                       _("Start pushback"), start_pb);
+    stop_pb_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
+        _("End pushback and disconnect"), stop_pb);
+    XPLMAppendMenuItemWithCommand(root_menu,
+        _("Pause/Resume automatic pushback"), pause_pb);
+    cab_cam_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
+                                                      _("Tug cab view"), cab_cam);
+
+    XPLMAppendMenuSeparator(root_menu);
+    ground_ops_show_hide_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
+        _("Ground Operations: Show/Hide"), ground_ops_show_hide);
+    ground_ops_expand_collapse_menu_item = XPLMAppendMenuItemWithCommand(
+        root_menu, _("Ground Operations: Expand/Collapse"),
+        ground_ops_expand_collapse);
+    XPLMAppendMenuSeparator(root_menu);
+    prefs_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
+                                                    _("Preferences..."), pref_cmd);
+    docs_menu_item = XPLMAppendMenuItem(root_menu,
+                                        _("View Documentation"), NULL, 1);
+    docs_menu = XPLMCreateMenu(_("View Documentation"), root_menu,
+                               docs_menu_item, menu_cb, NULL);
+    user_guide_menu_item = XPLMAppendMenuItemWithCommand(
+        docs_menu, _("User Guide (In-Sim)"), user_guide_cmd);
+    bp_user_guide_set_menu(docs_menu, user_guide_menu_item);
+    reload_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
+                                                     _("Reload BetterPushback"), reload_cmd);
+}
+
 static bool_t
 bp_priv_enable(void)
 {
@@ -1454,6 +1494,12 @@ bp_priv_enable(void)
     if (!bp_conf_init()) {
         bp_nosewheel_status_invalidate(BP_NW_INITIALIZATION_FAILED);
         return (0);
+    }
+    {
+        const char *cur_lang = NULL;
+        (void)conf_get_str(bp_conf, "lang", &cur_lang);
+        snprintf(s_applied_lang, sizeof(s_applied_lang), "%s",
+            cur_lang != NULL ? cur_lang : "");
     }
     (void)conf_get_i(bp_conf, BP_INTERFACE_MODE_CONFIG_KEY,
         &saved_interface_mode);
@@ -1533,39 +1579,7 @@ bp_priv_enable(void)
     root_menu = XPLMCreateMenu("Better Pushback", XPLMFindPluginsMenu(),
                                plugins_menu_item, menu_cb, NULL);
 
-    start_pb_plan_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
-                                                            _("Pre-plan pushback"), start_cam);
-    stop_pb_plan_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
-                                                           _("Close pushback planner"), stop_cam);
-    conn_first_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
-                                                         _("Connect tug first"), conn_first);
-    start_pb_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
-                                                       _("Start pushback"), start_pb);
-    stop_pb_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
-        _("End pushback and disconnect"), stop_pb);
-    XPLMAppendMenuItemWithCommand(root_menu,
-        _("Pause/Resume automatic pushback"), pause_pb);
-    cab_cam_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
-                                                      _("Tug cab view"), cab_cam);
-
-    XPLMAppendMenuSeparator(root_menu);
-    ground_ops_show_hide_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
-        _("Ground Operations: Show/Hide"), ground_ops_show_hide);
-    ground_ops_expand_collapse_menu_item = XPLMAppendMenuItemWithCommand(
-        root_menu, _("Ground Operations: Expand/Collapse"),
-        ground_ops_expand_collapse);
-    XPLMAppendMenuSeparator(root_menu);
-    prefs_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
-                                                    _("Preferences..."), pref_cmd);
-    docs_menu_item = XPLMAppendMenuItem(root_menu,
-                                        _("View Documentation"), NULL, 1);
-    docs_menu = XPLMCreateMenu(_("View Documentation"), root_menu,
-                               docs_menu_item, menu_cb, NULL);
-    user_guide_menu_item = XPLMAppendMenuItemWithCommand(
-        docs_menu, _("User Guide (In-Sim)"), user_guide_cmd);
-    bp_user_guide_set_menu(docs_menu, user_guide_menu_item);
-    reload_menu_item = XPLMAppendMenuItemWithCommand(root_menu,
-                                                     _("Reload BetterPushback"), reload_cmd);
+    populate_root_menu_items();
 
     tug_starts_next_plane = B_FALSE;
     (void) conf_get_b(bp_conf,"tug_starts_next_plane", &tug_starts_next_plane);
@@ -1670,6 +1684,8 @@ bp_priv_disable(void)
         docs_menu = NULL;
     }
     XPLMDestroyMenu(root_menu);
+    root_menu = NULL;
+    s_applied_lang[0] = '\0';
     XPLMRemoveMenuItem(XPLMFindPluginsMenu(), plugins_menu_item);
     XPLMUnregisterFlightLoopCallback(status_check, NULL);
 
@@ -1725,6 +1741,52 @@ void bp_sched_reload(void)
     reload_rqst = B_TRUE;
     ASSERT(reload_floop_ID != NULL);
     XPLMScheduleFlightLoop(reload_floop_ID, -1, 1);
+}
+
+void bp_apply_preferences(void)
+{
+    bool_t dont_hide_xp_tug = B_FALSE;
+    const char *new_lang = NULL;
+    const char *new_lang_str = "";
+
+    if (!inited || bp_conf == NULL)
+        return;
+
+    /* Refresh cached globals from bp_conf without rebooting the plugin */
+    tug_starts_next_plane = B_FALSE;
+    (void)conf_get_b(bp_conf, "tug_starts_next_plane", &tug_starts_next_plane);
+    (void)conf_get_f(bp_conf, "ground_crew_audio_volume",
+        &bp_ground_crew_audio_volume);
+
+    if ((bp_xp_ver >= 11000) && (bp_xp_ver < 12000)) {
+        (void)conf_get_b(bp_conf, "dont_hide_xp11_tug", &dont_hide_xp_tug);
+        set_xp11_tug_hidden(!dont_hide_xp_tug);
+    }
+
+    /* Only reload translations and relabel submenu items in place if UI language changed.
+     * Keeping plugins_menu_item / root_menu intact avoids jumping "Better Pushback" to
+     * the bottom of X-Plane's Plugins menu and avoids rescanning the airport cache. */
+    (void)conf_get_str(bp_conf, "lang", &new_lang);
+    if (new_lang != NULL)
+        new_lang_str = new_lang;
+
+    if (strcmp(s_applied_lang, new_lang_str) != 0) {
+        snprintf(s_applied_lang, sizeof(s_applied_lang), "%s", new_lang_str);
+        acfutils_xlate_fini();
+        xlate_init();
+
+        if (root_menu != NULL) {
+            bp_user_guide_set_menu(NULL, -1);
+            if (docs_menu != NULL) {
+                XPLMDestroyMenu(docs_menu);
+                docs_menu = NULL;
+            }
+            XPLMClearAllMenuItems(root_menu);
+            populate_root_menu_items();
+        }
+    }
+
+    enable_menu_items();
 }
 
 static int
