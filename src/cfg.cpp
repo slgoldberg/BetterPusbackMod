@@ -144,6 +144,13 @@ const char *display_marshaller_tooltip =
     "Show the marshaller during normal pushback operations. Emergency Tow "
     "never displays the marshaller.";
 
+const char *ui_language_tooltip =
+    "Choose the display language for BetterPushback's interface and menus "
+    "(or follow X-Plane's language).\n\n"
+    "You can preview the matching ground crew voice using the **Crew audio "
+    "volume** slider below before saving. Click **Save preferences** to "
+    "apply the new interface language immediately across the entire plugin.";
+
 const char *crew_language_tooltip =
     "My language only at domestic airports:\n"
     "Ground crew speaks my language only if the country the airport is "
@@ -1261,13 +1268,13 @@ void SettingsWindow::buildPreferencesContent() {
           ImGui::TableNextRow();
           ImGui::TableNextColumn();
           ImGui::AlignTextToFramePadding();
-          ImGui::TextUnformatted(_("User interface"));
+          LabelWithTooltip(_("User interface"), _(ui_language_tooltip));
           if (mPushedChineseFont) {
             ImGui::PopFont();
           }
           ImGui::TableNextColumn();
           ImGui::SetNextItemWidth(-FLT_MIN);
-          if (comboList(&language_list)) {
+          if (comboList(&language_list, _(ui_language_tooltip))) {
             conf_set_str(bp_conf, "lang",
                          language_list.combo_list[language_list.selected].value);
           }
