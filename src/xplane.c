@@ -1763,6 +1763,13 @@ void bp_apply_preferences(void)
         set_xp11_tug_hidden(!dont_hide_xp_tug);
     }
 
+    /* Reset cached audio contexts while idle so updated radio_device / lang / lang_pref
+     * take effect immediately on the next preview or pushback without a plugin reboot. */
+    if (!bp_started) {
+        msg_fini();
+        msg_preview_fini();
+    }
+
     /* Only reload translations and relabel submenu items in place if UI language changed.
      * Keeping plugins_menu_item / root_menu intact avoids jumping "Better Pushback" to
      * the bottom of X-Plane's Plugins menu and avoids rescanning the airport cache. */

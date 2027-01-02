@@ -19,6 +19,7 @@
 #include <string.h>
 #include <errno.h>
 
+#include <XPLMDataAccess.h>
 #include <XPLMUtilities.h>
 
 #include <acfutils/assert.h>
@@ -31,6 +32,7 @@
 #include <acfutils/time.h>
 #include <acfutils/wav.h>
 
+#include "bp.h"
 #include "cfg.h"
 #include "msg.h"
 #include "xplane.h"
@@ -339,6 +341,38 @@ preview_pool_add(const char **pool, int *count, int max_count,
     }
 }
 
+static void
+preview_add_native_packs(const char **pool, int *pool_count, int max_pool,
+                         const char *lang, const char *cc,
+                         const char *filename) {
+    static char custom_dir[32];
+    static char base_dir[8];
+    static char cc_dir[16];
+
+    if (lang == NULL || lang[0] == '\0')
+        return;
+
+    if (cc != NULL && cc[0] != '\0' && strlen(lang) >= 2) {
+        snprintf(cc_dir, sizeof(cc_dir), "%.2s_%s", lang, cc);
+        preview_pool_add(pool, pool_count, max_pool, cc_dir, filename);
+    }
+    strlcpy(custom_dir, lang, sizeof(custom_dir));
+    preview_pool_add(pool, pool_count, max_pool, custom_dir, filename);
+    if (strlen(lang) > 2) {
+        base_dir[0] = lang[0];
+        base_dir[1] = lang[1];
+        base_dir[2] = '\0';
+        preview_pool_add(pool, pool_count, max_pool, base_dir, filename);
+    }
+    if (strncmp(lang, "pt", 2) == 0) {
+        preview_pool_add(pool, pool_count, max_pool, "pt", filename);
+        preview_pool_add(pool, pool_count, max_pool, "pt_BR", filename);
+    } else if (strncmp(lang, "zh", 2) == 0) {
+        preview_pool_add(pool, pool_count, max_pool, "zh", filename);
+        preview_pool_add(pool, pool_count, max_pool, "zh_CN", filename);
+    }
+}
+
 static const char *
 resolve_preview_voice_dir(const char *filename) {
     static const char *const kEnglishDirs[] = {
@@ -346,12 +380,15 @@ resolve_preview_voice_dir(const char *filename) {
         "en_GB", "en_AU", "en_BR", "en_JM", "en_JM(2)", "en_SE",
         "en-de", "en-es", "en-fr", "en-pt", "en-ru", "en"
     };
-    static char custom_dir[32];
-    static char base_dir[8];
+    static char en_cc_dir[16];
+    static char en_lang_dir[16];
     const char *pool[20];
     int pool_count = 0;
     const char *lang = NULL;
     int lang_pref = LANG_PREF_MATCH_REAL;
+    char icao[8] = {0};
+    char cc[3] = "XX";
+    const char *arpt_lang = NULL;
 
     if (bp_conf != NULL) {
         (void) conf_get_str(bp_conf, "lang", &lang);
@@ -363,35 +400,72 @@ resolve_preview_voice_dir(const char *filename) {
         lang = acfutils_xplang2code(XPLMGetLanguage());
     }
 
-    // When a non-English language is selected and Ground Crew Audio is not forced to English,
-    // preview only native voice pack(s) matching the selected language.
-    if (lang_pref != LANG_PREF_MATCH_ENGLISH &&
-        lang != NULL && lang[0] != '\0' && strncmp(lang, "en", 2) != 0) {
-        strlcpy(custom_dir, lang, sizeof(custom_dir));
-        preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
-                         custom_dir, filename);
-        if (strlen(lang) > 2) {
-            base_dir[0] = lang[0];
-            base_dir[1] = lang[1];
-            base_dir[2] = '\0';
-            preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
-                             base_dir, filename);
-        }
-        if (strncmp(lang, "pt", 2) == 0) {
-            preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
-                             "pt", filename);
-            preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
-                             "pt_BR", filename);
-        } else if (strncmp(lang, "zh", 2) == 0) {
-            preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
-                             "zh", filename);
-            preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
-                             "zh_CN", filename);
+    // Resolve the current airport's country/language via core X-Plane position datarefs
+    // so "My language only at domestic airports" matches real msg_init() behavior.
+    if (airportdb != NULL) {
+        static XPLMDataRef lat_dr = NULL;
+        static XPLMDataRef lon_dr = NULL;
+        if (lat_dr == NULL)
+            lat_dr = XPLMFindDataRef("sim/flightmodel/position/latitude");
+        if (lon_dr == NULL)
+            lon_dr = XPLMFindDataRef("sim/flightmodel/position/longitude");
+        if (lat_dr != NULL && lon_dr != NULL &&
+            find_nearest_airport_at(XPLMGetDatad(lat_dr),
+                                    XPLMGetDatad(lon_dr), icao)) {
+            const char *arpt_cc = icao2cc(icao);
+            if (arpt_cc != NULL)
+                alias_cc(arpt_cc, cc);
+            arpt_lang = icao2lang(icao);
         }
     }
 
-    // Otherwise (English selected, "English at all airports", or no native pack for that UI lang),
-    // randomize across all installed English voice speakers (including regional/accented packs).
+    if (lang_pref == LANG_PREF_NATIVE) {
+        // "My language at all airports": always preview native voice pack(s) when non-English.
+        if (lang != NULL && lang[0] != '\0' && strncmp(lang, "en", 2) != 0) {
+            preview_add_native_packs(pool, &pool_count,
+                                     (int) ARRAY_NUM_ELEM(pool),
+                                     lang, cc, filename);
+        }
+    } else if (lang_pref == LANG_PREF_MATCH_REAL) {
+        // "My language only at domestic airports": use native voice pack only when the
+        // current airport's country speaks the selected language; otherwise fall through
+        // to local-accented English (matching msg_init()).
+        char base_lang[3] = {0};
+        if (lang != NULL && strlen(lang) >= 2) {
+            base_lang[0] = lang[0];
+            base_lang[1] = lang[1];
+            base_lang[2] = '\0';
+        }
+        if (base_lang[0] != '\0' && strncmp(base_lang, "en", 2) != 0 &&
+            arpt_lang != NULL && strcmp(arpt_lang, base_lang) == 0) {
+            preview_add_native_packs(pool, &pool_count,
+                                     (int) ARRAY_NUM_ELEM(pool),
+                                     lang, cc, filename);
+        } else if (icao[0] != '\0') {
+            // Foreign airport (or English UI at a specific country): prefer local-accented English
+            snprintf(en_cc_dir, sizeof(en_cc_dir), "en_%s", cc);
+            preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
+                             en_cc_dir, filename);
+            if (arpt_lang != NULL && arpt_lang[0] != '\0') {
+                snprintf(en_lang_dir, sizeof(en_lang_dir), "en-%s", arpt_lang);
+                preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
+                                 en_lang_dir, filename);
+            }
+        }
+    } else if (lang_pref == LANG_PREF_MATCH_ENGLISH && icao[0] != '\0') {
+        // "English at all airports": prefer local-accented English if installed for this airport.
+        snprintf(en_cc_dir, sizeof(en_cc_dir), "en_%s", cc);
+        preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
+                         en_cc_dir, filename);
+        if (arpt_lang != NULL && arpt_lang[0] != '\0') {
+            snprintf(en_lang_dir, sizeof(en_lang_dir), "en-%s", arpt_lang);
+            preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
+                             en_lang_dir, filename);
+        }
+    }
+
+    // Fallback (English UI at US/generic airports, or no native/local pack installed):
+    // randomize across installed English voice speakers.
     if (pool_count == 0) {
         for (size_t i = 0; i < ARRAY_NUM_ELEM(kEnglishDirs); i++) {
             preview_pool_add(pool, &pool_count, (int) ARRAY_NUM_ELEM(pool),
