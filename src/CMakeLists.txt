@@ -88,45 +88,23 @@ file(GLOB ICONV_PREFIX "${LIBACFUTILS}/libiconv/libiconv-${PLAT_LONG}")
 file(GLOB CURL_PREFIX "${LIBACFUTILS}/curl/libcurl-${PLAT_LONG}")
 
 # ------------------------------------------------------------------------------
-# Self-Healing Submodule Initialization (ImgWindow & ImGee)
+# Self-Healing Submodule Sync (ImgWindow & ImGee -- configure + pre-build)
 # ------------------------------------------------------------------------------
+option(IMGWINDOW_AUTO_SYNC_SUBMODULES
+    "Automatically sync ImgWindow/ImGee submodules to pinned commits at configure & build time"
+    ON)
 find_package(Git QUIET)
-if(GIT_FOUND)
-	set(_IMGWINDOW_CHECK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ImgWindow")
-	set(_GIT_REPO_ROOT "")
-	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../.git")
-		get_filename_component(_GIT_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
-	endif()
-
-	# Case 1: ImgWindow itself is missing (fresh clone without --recursive)
-	if(_GIT_REPO_ROOT AND NOT EXISTS "${_IMGWINDOW_CHECK_DIR}/ImgWindow.h")
-		message(STATUS "[ImgWindow] Submodule missing -- initializing recursively...")
-		execute_process(
-			COMMAND "${GIT_EXECUTABLE}" submodule update --init --recursive
-			WORKING_DIRECTORY "${_GIT_REPO_ROOT}"
-			RESULT_VARIABLE _GIT_SUBMOD_RESULT
-		)
-		if(NOT _GIT_SUBMOD_RESULT EQUAL "0")
-			message(WARNING "[ImgWindow] Automatic submodule update failed. Please run 'git submodule update --init --recursive' manually.")
-		else()
-			message(STATUS "[ImgWindow] Submodules successfully initialized!")
-		endif()
-	# Case 2: ImgWindow is present, but nested contrib/ImGee submodule is uninitialized.
-	elseif(EXISTS "${_IMGWINDOW_CHECK_DIR}/.git"
-	       AND EXISTS "${_IMGWINDOW_CHECK_DIR}/.gitmodules"
-	       AND NOT EXISTS "${_IMGWINDOW_CHECK_DIR}/contrib/ImGee/imgee.h")
-		message(STATUS "[ImgWindow] contrib/ImGee submodule missing -- initializing recursively...")
-		execute_process(
-			COMMAND "${GIT_EXECUTABLE}" submodule update --init --recursive
-			WORKING_DIRECTORY "${_IMGWINDOW_CHECK_DIR}"
-			RESULT_VARIABLE _GIT_SUBMOD_RESULT
-		)
-		if(NOT _GIT_SUBMOD_RESULT EQUAL "0")
-			message(WARNING "[ImgWindow] Automatic contrib/ImGee submodule update failed. Please run 'git -C \"${_IMGWINDOW_CHECK_DIR}\" submodule update --init --recursive' manually.")
-		else()
-			message(STATUS "[ImgWindow] contrib/ImGee submodule successfully initialized!")
-		endif()
-	endif()
+set(_GIT_REPO_ROOT "")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../.git")
+	get_filename_component(_GIT_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+endif()
+if(IMGWINDOW_AUTO_SYNC_SUBMODULES AND GIT_FOUND AND _GIT_REPO_ROOT)
+	execute_process(
+		COMMAND "${CMAKE_COMMAND}"
+			"-DREPO_ROOT=${_GIT_REPO_ROOT}"
+			"-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/SyncSubmodules.cmake"
+	)
 endif()
 
 file(GLOB SRC *.cpp *.c "imgui/*.cpp" "imgui/misc/cpp/*.cpp")
@@ -141,6 +119,20 @@ if(APPLE)
 	add_executable(bp ${ALL_SRC})
 else()
 	add_library(bp SHARED ${ALL_SRC})
+endif()
+
+if(GIT_FOUND AND _GIT_REPO_ROOT)
+	add_custom_target(sync_submodules
+		COMMAND "${CMAKE_COMMAND}"
+			"-DREPO_ROOT=${_GIT_REPO_ROOT}"
+			"-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/SyncSubmodules.cmake"
+		COMMENT "Checking ImgWindow/ImGee submodule sync"
+		VERBATIM
+	)
+	if(IMGWINDOW_AUTO_SYNC_SUBMODULES)
+		add_dependencies(bp sync_submodules)
+	endif()
 endif()
 
 include_directories(bp PUBLIC
